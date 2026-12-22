@@ -29,7 +29,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '17'
 
       - name: Install Android NDK 28
         run: |
@@ -61,7 +61,6 @@ jobs:
           git clone --depth 1 --branch "${LIBMIHOMO_VERSION}" https://github.com/oviron/libmihomo-android.git "${RUNNER_TEMP}/libmihomo-android"
           cd "${RUNNER_TEMP}/libmihomo-android/src/main/jni/core"
           go mod edit -replace "github.com/metacubex/mihomo=${RUNNER_TEMP}/mihomo"
-          go mod tidy
           cd "${RUNNER_TEMP}/libmihomo-android"
           ./build-native.sh
           ./gradlew :assembleRelease --no-daemon
