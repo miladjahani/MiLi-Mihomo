@@ -62,7 +62,7 @@ jobs:
           cd "${RUNNER_TEMP}/libmihomo-android/src/main/jni/core"
           go mod edit -replace "github.com/metacubex/mihomo=${RUNNER_TEMP}/mihomo"
           cd "${RUNNER_TEMP}/libmihomo-android"
-          ./build-native.sh
+          GOFLAGS="-mod=mod" ./build-native.sh
           ./gradlew :assembleRelease --no-daemon
           AAR=$(find build/outputs/aar -name '*-release.aar' | head -n 1)
           test -f "$AAR"
