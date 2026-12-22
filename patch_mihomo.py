@@ -104,4 +104,12 @@ assert old_switch in s, "DialContext switch not found"
 s = s.replace(old_switch, new_switch, 1)
 dialer_go.write_text(s)
 
+
+# 5. Ensure mihomo/go.mod enables Go 1.24+ language features (min/max/range-over-int used by decoy)
+go_mod = mihomo_dir / "go.mod"
+gm = go_mod.read_text()
+import re
+gm = re.sub(r'^go\s+1\.2[0-3](\.\d+)?$', 'go 1.24', gm, count=1, flags=re.MULTILINE)
+go_mod.write_text(gm)
+
 print("Successfully patched mihomo with MiLi-Core zero-copy dial-mode!")
