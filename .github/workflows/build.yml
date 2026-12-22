@@ -1,0 +1,85 @@
+name: Build & Release MiLi-Mihomo
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  MIHOMO_VERSION: v1.19.35
+  LIBMIHOMO_VERSION: v0.3.14
+  RELEASE_TAG: v1.19.35-mili.1
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout MiLi-Mihomo
+        uses: actions/checkout@v4
+
+      - name: Setup Go 1.26
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+
+      - name: Setup Java 21 (for Android AAR)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Android NDK 28
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "ndk;28.0.13004108" >/dev/null
+          echo "ANDROID_NDK=${ANDROID_HOME}/ndk/28.0.13004108" >> "$GITHUB_ENV"
+
+      - name: Clone & patch MetaCubeX/mihomo
+        run: |
+          git clone --depth 1 --branch "${MIHOMO_VERSION}" https://github.com/MetaCubeX/mihomo.git "${RUNNER_TEMP}/mihomo"
+          python3 patch_mihomo.py "${RUNNER_TEMP}/mihomo"
+
+      - name: Run Go unit tests on patched decoy & dialer
+        working-directory: ${{ runner.temp }}/mihomo
+        run: |
+          go test -v ./component/dialer/decoy/...
+          go test ./adapter/outbound/...
+
+      - name: Build Linux & Windows Mihomo binaries
+        working-directory: ${{ runner.temp }}/mihomo
+        run: |
+          mkdir -p "${RUNNER_TEMP}/dist"
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -tags with_gvisor -ldflags "-w -s -buildid=" \
+            -o "${RUNNER_TEMP}/dist/mili-mihomo-linux-amd64" .
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -tags with_gvisor -ldflags "-w -s -buildid=" \
+            -o "${RUNNER_TEMP}/dist/mili-mihomo-windows-amd64.exe" .
+
+      - name: Build libmihomo-android AAR (Android Mihomo + Android Concord)
+        run: |
+          git clone --depth 1 --branch "${LIBMIHOMO_VERSION}" https://github.com/oviron/libmihomo-android.git "${RUNNER_TEMP}/libmihomo-android"
+          cd "${RUNNER_TEMP}/libmihomo-android/src/main/jni/core"
+          go mod edit -replace "github.com/metacubex/mihomo=${RUNNER_TEMP}/mihomo"
+          go mod tidy
+          cd "${RUNNER_TEMP}/libmihomo-android"
+          ./build-native.sh
+          ./gradlew :assembleRelease --no-daemon
+          AAR=$(find build/outputs/aar -name '*-release.aar' | head -n 1)
+          test -f "$AAR"
+          cp "$AAR" "${RUNNER_TEMP}/dist/libmihomo-android-mili.aar"
+          cd "${RUNNER_TEMP}/dist"
+          sha256sum libmihomo-android-mili.aar > libmihomo-android-mili.aar.sha256
+          sha256sum mili-mihomo-linux-amd64 > mili-mihomo-linux-amd64.sha256
+          sha256sum mili-mihomo-windows-amd64.exe > mili-mihomo-windows-amd64.exe.sha256
+          ls -la "${RUNNER_TEMP}/dist"
+          cat "${RUNNER_TEMP}/dist/libmihomo-android-mili.aar.sha256"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete "${RELEASE_TAG}" --yes 2>/dev/null || true
+          gh release create "${RELEASE_TAG}" "${RUNNER_TEMP}/dist"/* \
+            --title "MiLi-Mihomo ${RELEASE_TAG}" \
+            --notes "Native MiLi-Core Zero-Copy Kernel SNI-Spoofing (dial-mode: mili.* / Decoy222.*, 279-domain smart decoy pool) compiled directly into MetaCubeX/mihomo ${MIHOMO_VERSION} + libmihomo-android ${LIBMIHOMO_VERSION} (covers Android Mihomo, Android Concord, Linux Mihomo & Windows Mihomo)."
